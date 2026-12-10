@@ -356,6 +356,8 @@ All options live in `/media/fat/retroachievements.cfg`:
 | `show_challenge_hide_popup` | 0 | Popup when a challenge indicator disappears |
 | `show_progress_popups` | 1 | Popups for achievement progress updates |
 | `show_progress_name` | 1 | Include achievement name in progress popups |
+| `show_unlock_popup` | 1 | Popup on achievement unlock and game/subset completion (`0` = sound only) |
+| `show_game_info` | 1 | Game-start info popups (user + score, title + achievement count) |
 | `show_leaderboards_updates` | 1 | Leaderboard start/fail/tracker popups |
 | `show_leaderboards_submission` | 1 | Leaderboard submit/scoreboard popups |
 | `leaderboards_enabled` | 1 | Enable leaderboard processing |
@@ -375,6 +377,15 @@ All options live in `/media/fat/retroachievements.cfg`:
 ### RA Settings
 
 Settings changed while a core is running are saved to that core's section if it already has one, otherwise globally. To make a core follow the global value again, delete its line from that core's section in `retroachievements.cfg`.
+
+### Quiet Mode
+
+For fewer popups, set these in `retroachievements.cfg`, globally or in a core's section:
+
+- `show_unlock_popup=0`: no popup when an achievement unlocks or a game or subset is completed. The unlock sound still plays (unless `sound_file=off`).
+- `show_game_info=0`: no user/score and game title/achievement count popups at game start.
+
+"HARDCORE mode ENABLED!", the hardcore-not-supported notice and all warnings and errors (game not recognized, login failed, missing credentials, hardcore reset) are always shown.
 
 ### Achievement Sound
 
