@@ -418,6 +418,8 @@ static int g_show_challenge_show_popup = 1; // 1 = show popup on challenge SHOW 
 static int g_show_challenge_hide_popup = 1; // 1 = show popup on challenge HIDE event
 static int g_show_progress_popups      = 1; // 1 = show progress indicator popups
 static int g_show_progress_name        = 1; // 1 = include achievement name in progress popup
+static int g_show_unlock_popup         = 1; // 1 = OSD popup on achievement unlock / game or subset completion (0 = sound only) (retroachievements.cfg: show_unlock_popup)
+static int g_show_game_info            = 1; // 1 = game-start info popups (user + score, title + achievement count) (retroachievements.cfg: show_game_info)
 static int g_leaderboards_enabled      = 1; // [deprecated] fallback only when both new leaderboard popup flags are absent
 static int g_show_leaderboards_updates = 1; // 1 = show STARTED/FAILED/TRACKER SHOW/TRACKER UPDATE popups
 static int g_show_leaderboards_submission = 1; // 1 = show SUBMITTED/SCOREBOARD popups
@@ -644,6 +646,22 @@ static void ra_play_sound(int preview)
 }
 
 static void ra_play_achievement_sound(void) { ra_play_sound(0); }
+
+// Sound-only path (show_unlock_popup=0): several unlock events can fire in the
+// same frame (e.g. last achievement + GAME_COMPLETED), so play at most one
+// sound per window instead of starting overlapping aplay processes.
+#define RA_DIRECT_SOUND_WINDOW_MS 1500
+static void ra_play_unlock_sound_direct(void)
+{
+	static unsigned long s_window_end = 0;
+	if (s_window_end && !CheckTimer(s_window_end)) {
+		RA_LOG("Sound: skipped (another unlock sound within %dms)", RA_DIRECT_SOUND_WINDOW_MS);
+		return;
+	}
+	s_window_end = GetTimer(RA_DIRECT_SOUND_WINDOW_MS);
+	ra_play_achievement_sound();
+}
+
 void achievements_preview_sound(void) { ra_play_sound(1); }
 
 static int ra_sound_filter(const struct dirent *de)
@@ -1257,6 +1275,10 @@ static int ra_load_credentials(void)
 			g_show_progress_popups = atoi(val);
 		} else if (!strcasecmp(key, "show_progress_name")) {
 			g_show_progress_name = atoi(val);
+		} else if (!strcasecmp(key, "show_unlock_popup")) {
+			g_show_unlock_popup = atoi(val);
+		} else if (!strcasecmp(key, "show_game_info")) {
+			g_show_game_info = atoi(val);
 		} else if (!strcasecmp(key, "show_leaderboards_updates") ||
 					   !strcasecmp(key, "show-leaderboards-updates")) {
 			g_show_leaderboards_updates = atoi(val);
@@ -1348,9 +1370,10 @@ static int ra_load_credentials(void)
 	}
 
 	RA_LOG("Credentials loaded: user=%s", g_ra_user);
-	RA_LOG("Config: show_challenge_show=%d show_challenge_hide=%d show_progress=%d show_progress_name=%d show_leaderboards_updates=%d show_leaderboards_submission=%d leaderboards_enabled(deprecated)=%d hardcore=%d force_hardcore=%d stall_recovery=%d rtquery=%d recollect=%d smart_cache=%d smart_cleanup=%d justifier_test=%d n64_snapshot=%d gba_reset_ram=%d multiline_desc=%d list_desc_ticker=%d list_hotkey=%d popup_position=%s psx_blanking_sync=%d snes_sni_guard=%d debug=%d async_log=%d stall_log=%d",
+	RA_LOG("Config: show_challenge_show=%d show_challenge_hide=%d show_progress=%d show_progress_name=%d show_unlock_popup=%d show_game_info=%d show_leaderboards_updates=%d show_leaderboards_submission=%d leaderboards_enabled(deprecated)=%d hardcore=%d force_hardcore=%d stall_recovery=%d rtquery=%d recollect=%d smart_cache=%d smart_cleanup=%d justifier_test=%d n64_snapshot=%d gba_reset_ram=%d multiline_desc=%d list_desc_ticker=%d list_hotkey=%d popup_position=%s psx_blanking_sync=%d snes_sni_guard=%d debug=%d async_log=%d stall_log=%d",
                 g_show_challenge_show_popup, g_show_challenge_hide_popup,
                 g_show_progress_popups, g_show_progress_name,
+                g_show_unlock_popup, g_show_game_info,
 		g_show_leaderboards_updates, g_show_leaderboards_submission, g_leaderboards_enabled,
                 g_hardcore, g_force_hardcore, g_stall_recovery, g_rtquery_enabled, g_recollect_interval, g_smart_cache, g_smart_cleanup, g_justifier_test, g_n64_snapshot, g_gba_reset_ram, g_multiline_desc, g_desc_ticker, g_list_hotkey, ra_popup_pos_name(g_popup_pos), g_psx_blanking_sync, g_snes_sni_guard, g_ra_debug, g_async_log, g_stall_log);
 	if (g_watch_count) {
@@ -1643,6 +1666,12 @@ static void ra_event_handler(const rc_client_event_t *event, rc_client_t *client
 					gba_dump_trigger(event->achievement->id);
 					seladdr_trigdump_report(event->achievement->id,
 						event->achievement->title);
+				if (!g_show_unlock_popup) {
+					// Popup disabled: play the unlock sound directly
+					// (normally the popup's play_sound flag triggers it)
+					ra_play_unlock_sound_direct();
+					break;
+				}
 				// OSD Info-Popup: INFO_MAXW=32, minus 2 Rahmen-Spalten = 30 Zeichen
 				const int LINE_W = 30;
 
@@ -2045,7 +2074,10 @@ static void ra_event_handler(const rc_client_event_t *event, rc_client_t *client
 
         case RC_CLIENT_EVENT_GAME_COMPLETED:
 		RA_LOG("*** GAME COMPLETED! ***");
-		ra_notify_urgent("** GAME COMPLETED! **\n\nCongratulations!", 5000, 1);
+		if (g_show_unlock_popup)
+			ra_notify_urgent("** GAME COMPLETED! **\n\nCongratulations!", 5000, 1);
+		else
+			ra_play_unlock_sound_direct();
 		break;
 
 	case RC_CLIENT_EVENT_RESET:
@@ -2066,6 +2098,10 @@ static void ra_event_handler(const rc_client_event_t *event, rc_client_t *client
 			const char *title = (event->subset && event->subset->title) ?
 				event->subset->title : "(unknown subset)";
 			RA_LOG("*** SUBSET %s: %s ***", verb, title);
+			if (!g_show_unlock_popup) {
+				ra_play_unlock_sound_direct();
+				break;
+			}
 			char title_buf[96];
 			ra_format_text(title, title_buf, sizeof(title_buf), 28, 28, 2);
 			char buf[NOTIF_TEXT_MAX];
@@ -2219,7 +2255,7 @@ static void ra_load_game_callback(int result, const char *error_message,
 				rc_client_destroy_subset_list(subsets);
 			const rc_client_user_t *user = rc_client_get_user_info(client);
 			int hardcore_enabled = rc_client_get_hardcore_enabled(client);
-			if (user) {
+			if (user && g_show_game_info) {
 				snprintf(buf, sizeof(buf),
 					"%s\n(HC:%u SC:%u)",
 					user->display_name, user->score, user->score_softcore);
@@ -2246,7 +2282,8 @@ static void ra_load_game_callback(int result, const char *error_message,
 					"%s\n No achievements",
 					game->title);
 			}
-			ra_notify_urgent(buf, 2000);
+			if (g_show_game_info)
+				ra_notify_urgent(buf, 2000);
 			
 			hardcore_enabled = rc_client_get_hardcore_enabled(client);
 			if (hardcore_enabled) {
